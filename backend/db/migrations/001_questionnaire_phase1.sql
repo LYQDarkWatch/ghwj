@@ -1,0 +1,121 @@
+CREATE TABLE surveys (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  title VARCHAR(100) NOT NULL,
+  description TEXT NULL,
+  survey_type VARCHAR(20) NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  publish_at DATETIME NULL,
+  deadline_at DATETIME NULL,
+  deadline_reminder_at DATETIME NULL,
+  closed_at DATETIME NULL,
+  closed_reason VARCHAR(30) NULL,
+  share_token VARCHAR(100) NOT NULL,
+  allow_named_resubmit BOOLEAN NOT NULL DEFAULT FALSE,
+  archived_at DATETIME NULL,
+  created_by BIGINT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE survey_questions (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  survey_id BIGINT NOT NULL,
+  sort_order INT NOT NULL,
+  question_type VARCHAR(20) NOT NULL,
+  title TEXT NOT NULL,
+  is_required BOOLEAN NOT NULL DEFAULT FALSE,
+  text_input_mode VARCHAR(20) NULL,
+  text_min_length INT NULL,
+  text_max_length INT NULL,
+  question_image_url VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE survey_options (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  question_id BIGINT NOT NULL,
+  sort_order INT NOT NULL,
+  content TEXT NOT NULL,
+  option_image_url VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE survey_audience_rules (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  survey_id BIGINT NOT NULL,
+  audience_type VARCHAR(20) NOT NULL,
+  target_user_id BIGINT NULL,
+  target_org_id VARCHAR(64) NULL,
+  target_org_name VARCHAR(128) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE survey_access_grants (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  survey_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  grant_type VARCHAR(20) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE survey_submissions (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  survey_id BIGINT NOT NULL,
+  submitter_id BIGINT NULL,
+  submitter_name VARCHAR(100) NULL,
+  submitter_org_name VARCHAR(128) NULL,
+  submission_mode VARCHAR(30) NOT NULL,
+  is_final_effective_submission BOOLEAN NOT NULL DEFAULT TRUE,
+  submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE survey_submission_answers (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  submission_id BIGINT NOT NULL,
+  question_id BIGINT NOT NULL,
+  answer_text LONGTEXT NULL,
+  answer_json JSON NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE survey_submission_drafts (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  survey_id BIGINT NOT NULL,
+  user_id BIGINT NOT NULL,
+  draft_payload JSON NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE survey_submission_org_snapshots (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  submission_id BIGINT NOT NULL,
+  org_id VARCHAR(64) NOT NULL,
+  org_name VARCHAR(128) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE system_notifications (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  user_id BIGINT NOT NULL,
+  survey_id BIGINT NULL,
+  notification_type VARCHAR(30) NOT NULL,
+  title VARCHAR(150) NOT NULL,
+  content TEXT NULL,
+  is_todo BOOLEAN NOT NULL DEFAULT FALSE,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE audit_logs (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  survey_id BIGINT NULL,
+  actor_id BIGINT NOT NULL,
+  action_type VARCHAR(30) NOT NULL,
+  target_type VARCHAR(30) NOT NULL,
+  target_id VARCHAR(64) NOT NULL,
+  change_summary JSON NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

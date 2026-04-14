@@ -1,0 +1,9 @@
+.superpowers/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+backend/bin/
+backend/.air/
+deploy/mysql-data/
+*.log
+
