@@ -40,6 +40,28 @@ func CanExportSurveyResults(actor Actor, item Survey, grant AccessGrantType, vis
 	return hasRole(actor, RoleDepartmentLeader) && len(visibleOrgIDs) > 0 && item.Type == TypeNamed
 }
 
+func CanViewAuditLog(actor Actor, item Survey) bool {
+	if hasRole(actor, RoleSuperAdmin) {
+		return true
+	}
+
+	if item.CreatedBy == actor.UserID {
+		return true
+	}
+
+	return accessGrantForUser(item, actor.UserID) == GrantCollaborator
+}
+
+func accessGrantForUser(item Survey, userID int64) AccessGrantType {
+	for _, grant := range item.AccessGrants {
+		if grant.UserID == userID {
+			return grant.Type
+		}
+	}
+
+	return ""
+}
+
 func ResolveLeaderVisibleOrgIDs(rootOrgID string, tree []OrgNode) []string {
 	visible := make([]string, 0, len(tree))
 	queue := []string{rootOrgID}

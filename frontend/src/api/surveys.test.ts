@@ -8,13 +8,19 @@ import {
   getMySubmissions,
   getMyNotifications,
   getMyTodos,
+  getSurveyAuditLogs,
   getSurveyResults,
+  exportSurveyResultsWorkbook,
   listSurveys,
   publishSurvey,
   markNotificationRead,
   submitSurvey,
+  getSurveyResultSubmissions,
+  getSurveyQuestionSummaries,
+  getSurveyAudienceProgress,
   updateSurvey
 } from "./surveys";
+import { SurveyApiError } from "@/components/surveys/ErrorState";
 
 describe("surveys api", () => {
   afterEach(() => {
@@ -361,6 +367,250 @@ describe("surveys api", () => {
       2,
       "http://localhost:8080/api/v1/me/notifications/9/read?userId=2001",
       expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("throws typed survey api errors when backend returns explicit error codes", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        json: async () => ({
+          code: "LOGIN_REQUIRED",
+          message: "login required"
+        })
+      })
+    );
+
+    await expect(getSurveyForm(8)).rejects.toBeInstanceOf(SurveyApiError);
+    await expect(getSurveyForm(8)).rejects.toMatchObject({
+      code: "LOGIN_REQUIRED"
+    });
+  });
+
+  it("loads survey audit logs for authorized users", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        items: [
+          {
+            id: 1,
+            surveyId: 2,
+            actorUserId: 1001,
+            actionType: "publish",
+            actionSummary: "publish survey",
+            createdAt: "2026-04-15T10:00:00+08:00"
+          }
+        ]
+      })
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await getSurveyAuditLogs(2, 1001);
+
+    expect(response.items).toHaveLength(1);
+    expect(response.items[0].actionType).toBe("publish");
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8080/api/v1/surveys/2/audit-logs?userId=1001");
+  });
+
+  it("downloads survey result workbook from export endpoint", async () => {
+    const workbook = new Blob(["xlsx"], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      blob: async () => workbook,
+      headers: {
+        get: (name: string) => (name === "Content-Disposition" ? 'attachment; filename="survey-2-results.xlsx"' : null)
+      }
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await exportSurveyResultsWorkbook(2);
+
+    expect(response.blob).toBe(workbook);
+    expect(response.filename).toBe("survey-2-results.xlsx");
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8080/api/v1/surveys/2/results/export");
+  });
+
+  it("loads survey result submissions", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        items: [
+          {
+            submissionId: 1,
+            surveyId: 2,
+            submitterId: 2001,
+            submitterName: "Demo User",
+            submittedAt: "2026-04-15T10:00:00+08:00",
+            answers: [{ questionTitle: "Question 1", value: "A" }]
+          }
+        ]
+      })
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await getSurveyResultSubmissions(2);
+
+    expect(response.items).toHaveLength(1);
+    expect(response.items[0].submitterName).toBe("Demo User");
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8080/api/v1/surveys/2/submissions");
+  });
+
+  it("loads survey question summaries", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        items: [
+          {
+            questionTitle: "Question 1",
+            questionType: "single",
+            responseCount: 2,
+            optionCounts: [{ option: "A", count: 1 }],
+            sampleAnswers: []
+          }
+        ]
+      })
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await getSurveyQuestionSummaries(2);
+
+    expect(response.items).toHaveLength(1);
+    expect(response.items[0].responseCount).toBe(2);
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8080/api/v1/surveys/2/question-stats");
+  });
+
+  it("loads survey audience progress", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        items: [
+          {
+            userId: 2001,
+            orgId: "org-east",
+            submitted: true,
+            submittedAt: "2026-04-15T10:00:00+08:00"
+          }
+        ]
+      })
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await getSurveyAudienceProgress(2);
+
+    expect(response.items).toHaveLength(1);
+    expect(response.items[0].submitted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8080/api/v1/surveys/2/audience-progress");
+  });
+
+  it("adds actor context to scoped result queries", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        surveyId: 2,
+        surveyTitle: "Scoped Survey",
+        surveyType: "named",
+        status: "published",
+        targetCount: 1,
+        submittedCount: 1,
+        pendingCount: 0,
+        questionCount: 1
+      })
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getSurveyResults(2, {
+      userId: 4001,
+      role: "department_leader",
+      orgId: "org-east"
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8080/api/v1/surveys/2/results?userId=4001&role=department_leader&orgId=org-east"
+    );
+  });
+
+  it("adds actor context to question summaries, submissions, audience progress, and export queries", async () => {
+    const workbook = new Blob(["xlsx"], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          items: [
+            {
+              questionTitle: "Question 1",
+              questionType: "single",
+              responseCount: 1,
+              optionCounts: [{ option: "A", count: 1 }],
+              sampleAnswers: []
+            }
+          ]
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          items: [
+            {
+              submissionId: 1,
+              surveyId: 2,
+              submitterId: 2001,
+              submitterName: "Demo User",
+              submittedAt: "2026-04-15T10:00:00+08:00",
+              answers: []
+            }
+          ]
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          items: [
+            {
+              userId: 2001,
+              orgId: "org-east",
+              submitted: true,
+              submittedAt: "2026-04-15T10:00:00+08:00"
+            }
+          ]
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        blob: async () => workbook,
+        headers: {
+          get: (name: string) => (name === "Content-Disposition" ? 'attachment; filename="survey-2-results.xlsx"' : null)
+        }
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const actor = {
+      userId: 4001,
+      role: "department_leader" as const,
+      orgId: "org-east"
+    };
+
+    await getSurveyQuestionSummaries(2, actor);
+    await getSurveyResultSubmissions(2, actor);
+    await getSurveyAudienceProgress(2, actor);
+    await exportSurveyResultsWorkbook(2, actor);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8080/api/v1/surveys/2/question-stats?userId=4001&role=department_leader&orgId=org-east"
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://localhost:8080/api/v1/surveys/2/submissions?userId=4001&role=department_leader&orgId=org-east"
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "http://localhost:8080/api/v1/surveys/2/audience-progress?userId=4001&role=department_leader&orgId=org-east"
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "http://localhost:8080/api/v1/surveys/2/results/export?userId=4001&role=department_leader&orgId=org-east"
     );
   });
 });

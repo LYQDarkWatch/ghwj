@@ -1,20 +1,24 @@
 import { ref } from "vue";
 import { getSurveyResults, type SurveyResults } from "@/api/surveys";
+import { mapSurveyErrorState } from "@/components/surveys/ErrorState";
 
 export function useSurveyResults() {
   const results = ref<SurveyResults | null>(null);
   const loading = ref(false);
   const error = ref("");
+  const errorState = ref<ReturnType<typeof mapSurveyErrorState> | null>(null);
 
   async function load(id: number) {
     loading.value = true;
     error.value = "";
+    errorState.value = null;
 
     try {
       results.value = await getSurveyResults(id);
-    } catch {
+    } catch (caughtError) {
       results.value = null;
-      error.value = "问卷结果加载失败，请稍后重试。";
+      errorState.value = mapSurveyErrorState(caughtError);
+      error.value = errorState.value.message;
     } finally {
       loading.value = false;
     }
@@ -22,6 +26,7 @@ export function useSurveyResults() {
 
   return {
     error,
+    errorState,
     load,
     loading,
     results

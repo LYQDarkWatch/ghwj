@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -48,6 +49,17 @@ type publishSurveyRequest struct {
 type closeSurveyRequest struct {
 	ClosedAt string `json:"closedAt"`
 	Reason   string `json:"reason"`
+}
+
+type archiveSurveyRequest struct {
+	ActorID    int64  `json:"actorId"`
+	ArchivedAt string `json:"archivedAt"`
+}
+
+type deleteSurveyRequest struct {
+	ActorID   int64  `json:"actorId"`
+	Confirmed bool   `json:"confirmed"`
+	DeletedAt string `json:"deletedAt"`
 }
 
 type copySurveyRequest struct {
@@ -233,6 +245,165 @@ func (handler SurveyHandler) GetSurveyResults(c *gin.Context) {
 	})
 }
 
+func (handler SurveyHandler) GetSurveyResultSubmissions(c *gin.Context) {
+	id, ok := parseSurveyID(c)
+	if !ok {
+		return
+	}
+
+	items, err := handler.service.ListResultSubmissions(id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"code":    "SURVEY_NOT_FOUND",
+			"message": err.Error(),
+		})
+		return
+	}
+
+	responseItems := make([]gin.H, 0, len(items))
+	for _, item := range items {
+		responseItems = append(responseItems, gin.H{
+			"submissionId":  item.SubmissionID,
+			"surveyId":      item.SurveyID,
+			"submitterId":   item.SubmitterID,
+			"submitterName": item.SubmitterName,
+			"submittedAt":   item.SubmittedAt.Format(time.RFC3339),
+			"answers":       serializeExistingAnswers(item.Answers),
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": responseItems})
+}
+
+func (handler SurveyHandler) GetSurveyQuestionSummaries(c *gin.Context) {
+	id, ok := parseSurveyID(c)
+	if !ok {
+		return
+	}
+
+	items, err := handler.service.ListQuestionSummaries(id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"code":    "SURVEY_NOT_FOUND",
+			"message": err.Error(),
+		})
+		return
+	}
+
+	responseItems := make([]gin.H, 0, len(items))
+	for _, item := range items {
+		optionCounts := make([]gin.H, 0, len(item.OptionCounts))
+		for _, option := range item.OptionCounts {
+			optionCounts = append(optionCounts, gin.H{
+				"option": option.Option,
+				"count":  option.Count,
+			})
+		}
+
+		responseItems = append(responseItems, gin.H{
+			"questionTitle": item.QuestionTitle,
+			"questionType":  item.QuestionType,
+			"responseCount": item.ResponseCount,
+			"optionCounts":  optionCounts,
+			"sampleAnswers": item.SampleAnswers,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": responseItems})
+}
+
+func (handler SurveyHandler) GetSurveyAudienceProgress(c *gin.Context) {
+	id, ok := parseSurveyID(c)
+	if !ok {
+		return
+	}
+
+	items, err := handler.service.ListAudienceProgress(id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{
+			"code":    "SURVEY_NOT_FOUND",
+			"message": err.Error(),
+		})
+		return
+	}
+
+	responseItems := make([]gin.H, 0, len(items))
+	for _, item := range items {
+		var submittedAt any
+		if item.SubmittedAt != nil {
+			submittedAt = item.SubmittedAt.Format(time.RFC3339)
+		}
+
+		responseItems = append(responseItems, gin.H{
+			"userId":      item.UserID,
+			"orgId":       item.OrgID,
+			"submitted":   item.Submitted,
+			"submittedAt": submittedAt,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": responseItems})
+}
+
+func (handler SurveyHandler) ExportSurveyResults(c *gin.Context) {
+	id, ok := parseSurveyID(c)
+	if !ok {
+		return
+	}
+
+	workbook, err := handler.service.ExportResultsWorkbook(id)
+	if err != nil {
+		statusCode := http.StatusInternalServerError
+		code := "EXPORT_FAILED"
+		if err == survey.ErrSurveyNotFound {
+			statusCode = http.StatusNotFound
+			code = "SURVEY_NOT_FOUND"
+		}
+
+		c.JSON(statusCode, gin.H{
+			"code":    code,
+			"message": err.Error(),
+		})
+		return
+	}
+
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="survey-%d-results.xlsx"`, id))
+	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", workbook)
+}
+
+func (handler SurveyHandler) GetSurveyAuditLogs(c *gin.Context) {
+	id, ok := parseSurveyID(c)
+	if !ok {
+		return
+	}
+
+	userID, ok := parseUserID(c)
+	if !ok {
+		return
+	}
+
+	logs, err := handler.service.ListAuditLogs(id, survey.Actor{UserID: userID})
+	if err != nil {
+		writeSurveyError(c, err)
+		return
+	}
+
+	responseItems := make([]gin.H, 0, len(logs))
+	for _, item := range logs {
+		responseItems = append(responseItems, gin.H{
+			"id":            item.ID,
+			"surveyId":      item.SurveyID,
+			"actorUserId":   item.ActorUserID,
+			"actionType":    item.ActionType,
+			"actionSummary": item.ActionSummary,
+			"createdAt":     item.CreatedAt.Format(time.RFC3339),
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": responseItems})
+}
+
 func (handler SurveyHandler) GetSurveyForm(c *gin.Context) {
 	id, ok := parseSurveyID(c)
 	if !ok {
@@ -249,26 +420,16 @@ func (handler SurveyHandler) GetSurveyForm(c *gin.Context) {
 		form, err = handler.service.GetForm(id)
 	}
 	if err != nil {
-		statusCode := http.StatusNotFound
-		code := "SURVEY_NOT_FOUND"
-		if err == survey.ErrSurveyNotPublished {
-			statusCode = http.StatusBadRequest
-			code = "SURVEY_NOT_AVAILABLE"
-		}
-
-		c.JSON(statusCode, gin.H{
-			"code":    code,
-			"message": err.Error(),
-		})
+		writeSurveyError(c, err)
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"surveyId":    form.SurveyID,
-		"title":       form.Title,
-		"description": form.Description,
-		"type":        form.SurveyType,
-		"questions":   serializeQuestions(form.Questions),
+		"surveyId":        form.SurveyID,
+		"title":           form.Title,
+		"description":     form.Description,
+		"type":            form.SurveyType,
+		"questions":       serializeQuestions(form.Questions),
 		"existingAnswers": serializeExistingAnswers(form.ExistingAnswers),
 	})
 }
@@ -304,20 +465,7 @@ func (handler SurveyHandler) SubmitSurvey(c *gin.Context) {
 		Answers:       answers,
 	})
 	if err != nil {
-		statusCode := http.StatusInternalServerError
-		code := "SUBMIT_SURVEY_FAILED"
-		if err == survey.ErrSurveyNotFound {
-			statusCode = http.StatusNotFound
-			code = "SURVEY_NOT_FOUND"
-		} else if err == survey.ErrSurveyNotPublished {
-			statusCode = http.StatusBadRequest
-			code = "SURVEY_NOT_AVAILABLE"
-		}
-
-		c.JSON(statusCode, gin.H{
-			"code":    code,
-			"message": err.Error(),
-		})
+		writeSurveyError(c, err)
 		return
 	}
 
@@ -678,6 +826,119 @@ func (handler SurveyHandler) CloseSurvey(c *gin.Context) {
 		"closedAt":    item.ClosedAt,
 		"closeReason": item.ClosedReason,
 	})
+}
+
+func (handler SurveyHandler) ArchiveSurvey(c *gin.Context) {
+	id, ok := parseSurveyID(c)
+	if !ok {
+		return
+	}
+
+	var request archiveSurveyRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"code":    "INVALID_REQUEST",
+			"message": "request body is invalid",
+		})
+		return
+	}
+
+	archivedAt, err := time.Parse(time.RFC3339, request.ArchivedAt)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"code":    "INVALID_ARCHIVE_TIME",
+			"message": "archivedAt must be RFC3339",
+		})
+		return
+	}
+
+	item, err := handler.service.Archive(id, request.ActorID, archivedAt)
+	if err != nil {
+		writeSurveyError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"id":         item.ID,
+		"status":     item.Status,
+		"archivedAt": archivedAt,
+	})
+}
+
+func (handler SurveyHandler) DeleteSurvey(c *gin.Context) {
+	id, ok := parseSurveyID(c)
+	if !ok {
+		return
+	}
+
+	var request deleteSurveyRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"code":    "INVALID_REQUEST",
+			"message": "request body is invalid",
+		})
+		return
+	}
+
+	deletedAt := time.Now()
+	if request.DeletedAt != "" {
+		parsedDeletedAt, err := time.Parse(time.RFC3339, request.DeletedAt)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"code":    "INVALID_DELETE_TIME",
+				"message": "deletedAt must be RFC3339",
+			})
+			return
+		}
+		deletedAt = parsedDeletedAt
+	}
+
+	item, err := handler.service.Delete(id, request.ActorID, request.Confirmed, deletedAt)
+	if err != nil {
+		writeSurveyError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"id":        item.ID,
+		"status":    item.Status,
+		"deletedAt": deletedAt,
+	})
+}
+
+func writeSurveyError(c *gin.Context, err error) {
+	statusCode, code := surveyErrorStatusAndCode(err)
+	c.JSON(statusCode, gin.H{
+		"code":    code,
+		"message": err.Error(),
+	})
+}
+
+func surveyErrorStatusAndCode(err error) (int, string) {
+	switch err {
+	case survey.ErrSurveyNotFound:
+		return http.StatusNotFound, "SURVEY_NOT_FOUND"
+	case survey.ErrSurveyNotPublished:
+		return http.StatusBadRequest, "NOT_PUBLISHED"
+	case survey.ErrSurveyClosed:
+		return http.StatusGone, "SURVEY_CLOSED"
+	case survey.ErrSurveyArchived:
+		return http.StatusGone, "SURVEY_ARCHIVED"
+	case survey.ErrSurveyDeleted:
+		return http.StatusGone, "SURVEY_DELETED"
+	case survey.ErrLoginRequired:
+		return http.StatusUnauthorized, "LOGIN_REQUIRED"
+	case survey.ErrUnauthorized:
+		return http.StatusForbidden, "NO_ACCESS"
+	case survey.ErrRemovedFromAudience:
+		return http.StatusForbidden, "REMOVED_FROM_AUDIENCE"
+	case survey.ErrDeleteConfirmationRequired:
+		return http.StatusBadRequest, "DELETE_CONFIRMATION_REQUIRED"
+	case survey.ErrArchiveRequiresClosedSurvey:
+		return http.StatusBadRequest, "SURVEY_MUST_BE_CLOSED"
+	default:
+		return http.StatusInternalServerError, "SUBMIT_FAILED"
+	}
 }
 
 func parseSurveyID(c *gin.Context) (int64, bool) {

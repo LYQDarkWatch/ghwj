@@ -1,5 +1,6 @@
 import { computed, ref } from "vue";
 import { getSurveyDetail, type AudienceRule, type SurveyDetail, type SurveyQuestion } from "@/api/surveys";
+import { mapSurveyErrorState } from "@/components/surveys/ErrorState";
 
 function summarizeAudience(rules: AudienceRule[]): string[] {
   const summaries: string[] = [];
@@ -78,6 +79,7 @@ export function useSurveyDetail() {
   const detail = ref<SurveyDetail | null>(null);
   const loading = ref(false);
   const error = ref("");
+  const errorState = ref<ReturnType<typeof mapSurveyErrorState> | null>(null);
 
   const audienceSummary = computed(() => summarizeAudience(detail.value?.audienceRules ?? []));
   const accessSummary = computed(() => summarizeAccess(detail.value));
@@ -86,12 +88,14 @@ export function useSurveyDetail() {
   async function load(id: number) {
     loading.value = true;
     error.value = "";
+    errorState.value = null;
 
     try {
       detail.value = await getSurveyDetail(id);
-    } catch {
+    } catch (caughtError) {
       detail.value = null;
-      error.value = "Failed to load survey detail.";
+      errorState.value = mapSurveyErrorState(caughtError);
+      error.value = errorState.value.message;
     } finally {
       loading.value = false;
     }
@@ -102,6 +106,7 @@ export function useSurveyDetail() {
     audienceSummary,
     detail,
     error,
+    errorState,
     load,
     loading,
     questionSummaries

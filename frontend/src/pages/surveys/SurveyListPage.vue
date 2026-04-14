@@ -7,10 +7,10 @@
 
     <a-card class="page-card" :bordered="false">
       <a-space direction="vertical" size="middle" style="display: flex">
-        <a-tabs :items="tabItems" />
+        <a-tabs :items="tabItems" :active-key="activeTab" @change="onTabChange" />
         <a-row :gutter="[16, 16]">
           <a-col :xs="24" :lg="8">
-            <a-input placeholder="搜索问卷标题" />
+            <a-input :value="keyword" placeholder="搜索问卷标题" @update:value="onKeywordChange" />
           </a-col>
           <a-col :xs="24" :lg="6">
             <a-select style="width: 100%" placeholder="创建人" :options="creatorOptions" />
@@ -57,13 +57,25 @@
           </a-card>
         </a-col>
       </a-row>
+
+      <a-pagination
+        v-if="pagination.total > pagination.pageSize"
+        style="margin-top: 24px"
+        :current="pagination.current"
+        :page-size="pagination.pageSize"
+        :total="pagination.total"
+        :page-size-options="pagination.pageSizeOptions"
+        show-size-changer
+        @change="onPageChange"
+        @show-size-change="onPageSizeChange"
+      />
     </a-spin>
   </a-space>
 </template>
 
 <script setup lang="ts">
 import { onMounted } from "vue";
-import { useSurveyList } from "./useSurveyList";
+import { useSurveyList, type SurveyListTab } from "./useSurveyList";
 
 const tabItems = [
   { key: "all", label: "全部" },
@@ -79,7 +91,25 @@ const creatorOptions = [
   { label: "我创建的", value: "me" }
 ];
 
-const { actionMessage, cards, close, copy, error, loading, load, publish } = useSurveyList();
+const { actionMessage, activeTab, cards, close, copy, error, keyword, loading, load, pagination, publish, setActiveTab, setKeyword, setPage, setPageSize } =
+  useSurveyList();
+
+function onTabChange(key: string) {
+  setActiveTab(key as SurveyListTab);
+}
+
+function onKeywordChange(value: string) {
+  setKeyword(value);
+}
+
+function onPageChange(page: number) {
+  setPage(page);
+}
+
+function onPageSizeChange(page: number, size: number) {
+  setPage(page);
+  setPageSize(size);
+}
 
 onMounted(() => {
   void load();

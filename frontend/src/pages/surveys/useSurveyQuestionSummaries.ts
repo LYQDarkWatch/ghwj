@@ -1,0 +1,35 @@
+import { ref } from "vue";
+import { getSurveyQuestionSummaries, type SurveyQuestionSummary } from "@/api/surveys";
+import { mapSurveyErrorState } from "@/components/surveys/ErrorState";
+
+export function useSurveyQuestionSummaries() {
+  const items = ref<SurveyQuestionSummary[]>([]);
+  const loading = ref(false);
+  const error = ref("");
+  const errorState = ref<ReturnType<typeof mapSurveyErrorState> | null>(null);
+
+  async function load(id: number) {
+    loading.value = true;
+    error.value = "";
+    errorState.value = null;
+
+    try {
+      const response = await getSurveyQuestionSummaries(id);
+      items.value = response.items;
+    } catch (caughtError) {
+      items.value = [];
+      errorState.value = mapSurveyErrorState(caughtError);
+      error.value = errorState.value.message;
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  return {
+    error,
+    errorState,
+    items,
+    load,
+    loading
+  };
+}

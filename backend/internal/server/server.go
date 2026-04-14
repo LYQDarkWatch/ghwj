@@ -38,12 +38,19 @@ func New(cfg config.Config) (*Server, error) {
 	engine.POST("/api/v1/surveys", surveyHandler.CreateSurvey)
 	engine.GET("/api/v1/surveys/:id", surveyHandler.GetSurvey)
 	engine.GET("/api/v1/surveys/:id/form", surveyHandler.GetSurveyForm)
+	engine.GET("/api/v1/surveys/:id/audit-logs", surveyHandler.GetSurveyAuditLogs)
 	engine.PUT("/api/v1/surveys/:id", surveyHandler.UpdateSurvey)
 	engine.GET("/api/v1/surveys/:id/results", surveyHandler.GetSurveyResults)
+	engine.GET("/api/v1/surveys/:id/question-stats", surveyHandler.GetSurveyQuestionSummaries)
+	engine.GET("/api/v1/surveys/:id/audience-progress", surveyHandler.GetSurveyAudienceProgress)
+	engine.GET("/api/v1/surveys/:id/submissions", surveyHandler.GetSurveyResultSubmissions)
+	engine.GET("/api/v1/surveys/:id/results/export", surveyHandler.ExportSurveyResults)
 	engine.POST("/api/v1/surveys/:id/submissions", surveyHandler.SubmitSurvey)
 	engine.POST("/api/v1/surveys/:id/publish", surveyHandler.PublishSurvey)
 	engine.POST("/api/v1/surveys/:id/copy", surveyHandler.CopySurvey)
 	engine.POST("/api/v1/surveys/:id/close", surveyHandler.CloseSurvey)
+	engine.POST("/api/v1/surveys/:id/archive", surveyHandler.ArchiveSurvey)
+	engine.DELETE("/api/v1/surveys/:id", surveyHandler.DeleteSurvey)
 
 	return &Server{
 		engine: engine,

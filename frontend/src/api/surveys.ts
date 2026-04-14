@@ -74,6 +74,48 @@ export interface SurveyResults {
   questionCount: number;
 }
 
+export interface SurveyResultSubmission {
+  submissionId: number;
+  surveyId: number;
+  submitterId: number;
+  submitterName: string;
+  submittedAt: string;
+  answers: Array<{
+    questionTitle: string;
+    value: string;
+  }>;
+}
+
+export interface SurveyResultSubmissionResponse {
+  items: SurveyResultSubmission[];
+}
+
+export interface SurveyQuestionSummary {
+  questionTitle: string;
+  questionType: QuestionType;
+  responseCount: number;
+  optionCounts: Array<{
+    option: string;
+    count: number;
+  }>;
+  sampleAnswers: string[];
+}
+
+export interface SurveyQuestionSummaryResponse {
+  items: SurveyQuestionSummary[];
+}
+
+export interface SurveyAudienceProgressItem {
+  userId: number;
+  orgId: string;
+  submitted: boolean;
+  submittedAt?: string;
+}
+
+export interface SurveyAudienceProgressResponse {
+  items: SurveyAudienceProgressItem[];
+}
+
 export interface SurveyForm {
   surveyId: number;
   title: string;
@@ -165,12 +207,71 @@ export interface MyNotificationResponse {
   items: MyNotificationItem[];
 }
 
+export interface SurveyAuditLogItem {
+  id: number;
+  surveyId: number;
+  actorUserId: number;
+  actionType: string;
+  actionSummary: string;
+  createdAt: string;
+}
+
+export interface SurveyAuditLogResponse {
+  items: SurveyAuditLogItem[];
+}
+
+export interface SurveyExportWorkbook {
+  blob: Blob;
+  filename: string;
+}
+
 const API_BASE_URL = "http://localhost:8080";
+
+function parseAttachmentFilename(value: string | null): string {
+  if (!value) {
+    return "survey-results.xlsx";
+  }
+
+  const matched = value.match(/filename="([^"]+)"/i);
+  return matched?.[1] ?? "survey-results.xlsx";
+}
+
+function isSurveyErrorCode(value: unknown): value is import("@/components/surveys/ErrorState").SurveyErrorCode {
+  return (
+    typeof value === "string" &&
+    [
+      "NOT_PUBLISHED",
+      "SURVEY_CLOSED",
+      "SURVEY_ARCHIVED",
+      "SURVEY_DELETED",
+      "LOGIN_REQUIRED",
+      "NO_ACCESS",
+      "REMOVED_FROM_AUDIENCE",
+      "SUBMIT_FAILED",
+      "EXPORT_FAILED",
+      "UNKNOWN"
+    ].includes(value)
+  );
+}
+
+async function parseSurveyApiError(response: Response, fallbackMessage: string): Promise<Error> {
+  try {
+    const payload = (await response.json()) as { code?: unknown; message?: unknown };
+    if (isSurveyErrorCode(payload.code)) {
+      const { SurveyApiError } = await import("@/components/surveys/ErrorState");
+      return new SurveyApiError(payload.code, typeof payload.message === "string" ? payload.message : fallbackMessage);
+    }
+  } catch {
+    return new Error(fallbackMessage);
+  }
+
+  return new Error(fallbackMessage);
+}
 
 export async function listSurveys(): Promise<SurveyListResponse> {
   const response = await fetch(`${API_BASE_URL}/api/v1/surveys`);
   if (!response.ok) {
-    throw new Error("load surveys failed");
+    throw await parseSurveyApiError(response, "load surveys failed");
   }
 
   return response.json();
@@ -186,7 +287,7 @@ export async function createSurvey(payload: CreateSurveyPayload): Promise<Survey
   });
 
   if (!response.ok) {
-    throw new Error("create survey failed");
+    throw await parseSurveyApiError(response, "create survey failed");
   }
 
   return response.json();
@@ -202,7 +303,7 @@ export async function publishSurvey(id: number, publishedAt: string): Promise<{ 
   });
 
   if (!response.ok) {
-    throw new Error("publish survey failed");
+    throw await parseSurveyApiError(response, "publish survey failed");
   }
 
   return response.json();
@@ -218,7 +319,7 @@ export async function copySurvey(id: number, actorId: number): Promise<SurveyLis
   });
 
   if (!response.ok) {
-    throw new Error("copy survey failed");
+    throw await parseSurveyApiError(response, "copy survey failed");
   }
 
   return response.json();
@@ -238,7 +339,7 @@ export async function closeSurvey(
   });
 
   if (!response.ok) {
-    throw new Error("close survey failed");
+    throw await parseSurveyApiError(response, "close survey failed");
   }
 
   return response.json();
@@ -247,7 +348,7 @@ export async function closeSurvey(
 export async function getSurveyDetail(id: number): Promise<SurveyDetail> {
   const response = await fetch(`${API_BASE_URL}/api/v1/surveys/${id}`);
   if (!response.ok) {
-    throw new Error("load survey detail failed");
+    throw await parseSurveyApiError(response, "load survey detail failed");
   }
 
   return response.json();
@@ -256,17 +357,65 @@ export async function getSurveyDetail(id: number): Promise<SurveyDetail> {
 export async function getSurveyResults(id: number): Promise<SurveyResults> {
   const response = await fetch(`${API_BASE_URL}/api/v1/surveys/${id}/results`);
   if (!response.ok) {
-    throw new Error("load survey results failed");
+    throw await parseSurveyApiError(response, "load survey results failed");
   }
 
   return response.json();
+}
+
+export async function getSurveyResultSubmissions(id: number): Promise<SurveyResultSubmissionResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/surveys/${id}/submissions`);
+  if (!response.ok) {
+    throw await parseSurveyApiError(response, "load survey result submissions failed");
+  }
+
+  return response.json();
+}
+
+export async function getSurveyQuestionSummaries(id: number): Promise<SurveyQuestionSummaryResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/surveys/${id}/question-stats`);
+  if (!response.ok) {
+    throw await parseSurveyApiError(response, "load survey question summaries failed");
+  }
+
+  return response.json();
+}
+
+export async function getSurveyAudienceProgress(id: number): Promise<SurveyAudienceProgressResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/surveys/${id}/audience-progress`);
+  if (!response.ok) {
+    throw await parseSurveyApiError(response, "load survey audience progress failed");
+  }
+
+  return response.json();
+}
+
+export async function getSurveyAuditLogs(id: number, userId: number): Promise<SurveyAuditLogResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/surveys/${id}/audit-logs?userId=${userId}`);
+  if (!response.ok) {
+    throw await parseSurveyApiError(response, "load survey audit logs failed");
+  }
+
+  return response.json();
+}
+
+export async function exportSurveyResultsWorkbook(id: number): Promise<SurveyExportWorkbook> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/surveys/${id}/results/export`);
+  if (!response.ok) {
+    throw await parseSurveyApiError(response, "export survey results failed");
+  }
+
+  return {
+    blob: await response.blob(),
+    filename: parseAttachmentFilename(response.headers.get("Content-Disposition"))
+  };
 }
 
 export async function getSurveyForm(id: number, userId?: number): Promise<SurveyForm> {
   const query = userId ? `?userId=${userId}` : "";
   const response = await fetch(`${API_BASE_URL}/api/v1/surveys/${id}/form${query}`);
   if (!response.ok) {
-    throw new Error("load survey form failed");
+    throw await parseSurveyApiError(response, "load survey form failed");
   }
 
   return response.json();
@@ -282,7 +431,7 @@ export async function submitSurvey(id: number, payload: SurveySubmissionPayload)
   });
 
   if (!response.ok) {
-    throw new Error("submit survey failed");
+    throw await parseSurveyApiError(response, "submit survey failed");
   }
 
   return response.json();
@@ -291,7 +440,7 @@ export async function submitSurvey(id: number, payload: SurveySubmissionPayload)
 export async function getMyTodos(userId: number): Promise<MyTodoResponse> {
   const response = await fetch(`${API_BASE_URL}/api/v1/me/todos?userId=${userId}`);
   if (!response.ok) {
-    throw new Error("load my todos failed");
+    throw await parseSurveyApiError(response, "load my todos failed");
   }
 
   return response.json();
@@ -300,7 +449,7 @@ export async function getMyTodos(userId: number): Promise<MyTodoResponse> {
 export async function getMySubmissions(userId: number): Promise<MySubmissionResponse> {
   const response = await fetch(`${API_BASE_URL}/api/v1/me/submissions?userId=${userId}`);
   if (!response.ok) {
-    throw new Error("load my submissions failed");
+    throw await parseSurveyApiError(response, "load my submissions failed");
   }
 
   return response.json();
@@ -309,7 +458,7 @@ export async function getMySubmissions(userId: number): Promise<MySubmissionResp
 export async function getMyNotifications(userId: number): Promise<MyNotificationResponse> {
   const response = await fetch(`${API_BASE_URL}/api/v1/me/notifications?userId=${userId}`);
   if (!response.ok) {
-    throw new Error("load my notifications failed");
+    throw await parseSurveyApiError(response, "load my notifications failed");
   }
 
   return response.json();
@@ -323,7 +472,7 @@ export async function markNotificationRead(
     method: "POST"
   });
   if (!response.ok) {
-    throw new Error("mark notification read failed");
+    throw await parseSurveyApiError(response, "mark notification read failed");
   }
 
   return response.json();
@@ -349,7 +498,7 @@ export async function updateSurvey(
   });
 
   if (!response.ok) {
-    throw new Error("update survey failed");
+    throw await parseSurveyApiError(response, "update survey failed");
   }
 
   return response.json();

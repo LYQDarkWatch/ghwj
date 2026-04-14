@@ -11,6 +11,7 @@ type QuestionType string
 type SubmissionMode string
 type DraftStorageMode string
 type NotificationType string
+type AuditAction string
 
 const (
 	TypeAnonymous Type = "anonymous"
@@ -64,6 +65,16 @@ const (
 
 const (
 	NotificationTypeNewSurvey NotificationType = "new_survey"
+)
+
+const (
+	AuditActionPublish        AuditAction = "publish"
+	AuditActionEdit           AuditAction = "edit"
+	AuditActionAudienceChange AuditAction = "audience_change"
+	AuditActionExport         AuditAction = "export"
+	AuditActionClose          AuditAction = "close"
+	AuditActionArchive        AuditAction = "archive"
+	AuditActionDelete         AuditAction = "delete"
 )
 
 type Survey struct {
@@ -165,4 +176,13 @@ type Notification struct {
 	Content   string
 	IsRead    bool
 	CreatedAt time.Time
+}
+
+type AuditLog struct {
+	ID            int64
+	SurveyID      int64
+	ActorUserID   int64
+	ActionType    AuditAction
+	ActionSummary string
+	CreatedAt     time.Time
 }

@@ -1,5 +1,6 @@
 import { reactive, ref } from "vue";
 import { getSurveyForm, submitSurvey, type SurveyForm, type SurveySubmissionReceipt } from "@/api/surveys";
+import { mapSurveyErrorState } from "@/components/surveys/ErrorState";
 import { useCurrentUser } from "@/stores/currentUser";
 
 interface AnswerFormItem {
@@ -15,11 +16,13 @@ export function useSurveyForm() {
   const loading = ref(false);
   const submitting = ref(false);
   const error = ref("");
+  const errorState = ref<ReturnType<typeof mapSurveyErrorState> | null>(null);
   const answers = reactive<AnswerFormItem[]>([]);
 
   async function load(id: number) {
     loading.value = true;
     error.value = "";
+    errorState.value = null;
     receipt.value = null;
     answers.splice(0, answers.length);
 
@@ -34,9 +37,10 @@ export function useSurveyForm() {
           value: existingAnswer?.value ?? ""
         });
       }
-    } catch {
+    } catch (caughtError) {
       form.value = null;
-      error.value = "Failed to load survey form.";
+      errorState.value = mapSurveyErrorState(caughtError);
+      error.value = errorState.value.message;
     } finally {
       loading.value = false;
     }
@@ -49,6 +53,7 @@ export function useSurveyForm() {
 
     submitting.value = true;
     error.value = "";
+    errorState.value = null;
 
     try {
       receipt.value = await submitSurvey(form.value.surveyId, {
@@ -60,8 +65,9 @@ export function useSurveyForm() {
           value: answer.value
         }))
       });
-    } catch {
-      error.value = "Failed to submit survey.";
+    } catch (caughtError) {
+      errorState.value = mapSurveyErrorState(caughtError);
+      error.value = errorState.value.message;
     } finally {
       submitting.value = false;
     }
@@ -70,6 +76,7 @@ export function useSurveyForm() {
   return {
     answers,
     error,
+    errorState,
     form,
     load,
     loading,

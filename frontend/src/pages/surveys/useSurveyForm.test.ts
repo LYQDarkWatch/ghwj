@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import * as surveysApi from "@/api/surveys";
+import { SurveyApiError } from "@/components/surveys/ErrorState";
 import * as currentUserStore from "@/stores/currentUser";
 import { useSurveyForm } from "./useSurveyForm";
 
@@ -134,6 +135,53 @@ describe("useSurveyForm", () => {
         { questionTitle: "Question 1", questionType: "single", value: "B" },
         { questionTitle: "Question 2", questionType: "text", value: "second" }
       ]
+    });
+  });
+
+  it("maps typed survey api errors for load and submit flows", async () => {
+    vi.spyOn(currentUserStore, "useCurrentUser").mockReturnValue({
+      id: 9527,
+      name: "测试用户",
+      orgId: "org-east"
+    });
+    vi.spyOn(surveysApi, "getSurveyForm").mockRejectedValueOnce(new SurveyApiError("LOGIN_REQUIRED"));
+
+    const model = useSurveyForm();
+    await model.load(10);
+    await nextTick();
+
+    expect(model.error.value).toBe("请先登录后再访问实名问卷。");
+    expect(model.errorState.value).toMatchObject({
+      code: "LOGIN_REQUIRED"
+    });
+
+    vi.spyOn(surveysApi, "getSurveyForm").mockResolvedValueOnce({
+      surveyId: 10,
+      title: "Submit Error Survey",
+      description: "Submit",
+      type: "named",
+      existingAnswers: [],
+      questions: [
+        {
+          title: "Question 1",
+          type: "single",
+          isRequired: true,
+          options: [{ content: "A" }, { content: "B" }]
+        }
+      ]
+    });
+    vi.spyOn(surveysApi, "submitSurvey").mockRejectedValueOnce(new SurveyApiError("REMOVED_FROM_AUDIENCE"));
+
+    await model.load(10);
+    await nextTick();
+    model.answers[0].value = "A";
+
+    await model.submit();
+    await nextTick();
+
+    expect(model.error.value).toBe("你已不在当前问卷的实名发放范围内。");
+    expect(model.errorState.value).toMatchObject({
+      code: "REMOVED_FROM_AUDIENCE"
     });
   });
 });

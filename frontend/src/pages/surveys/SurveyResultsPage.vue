@@ -6,46 +6,84 @@
     </div>
 
     <a-alert v-if="error" type="error" show-icon :message="error" />
+    <a-alert v-if="exportMessage" type="success" show-icon :message="exportMessage" />
 
-    <a-spin :spinning="loading">
+    <a-spin :spinning="pageLoading">
       <template v-if="results">
-        <a-card class="page-card" :bordered="false">
-          <a-space direction="vertical" size="small">
-            <h2 style="margin: 0">{{ results.surveyTitle }}</h2>
-            <div style="color: #7e8ca3">
-              {{ results.surveyType === "anonymous" ? "匿名问卷" : "实名问卷" }} · {{ results.status }}
-            </div>
-          </a-space>
-        </a-card>
-
-        <a-row :gutter="[16, 16]">
-          <a-col :xs="24" :lg="6">
-            <a-card class="page-card" :bordered="false" title="应答人数">{{ results.targetCount }}</a-card>
-          </a-col>
-          <a-col :xs="24" :lg="6">
-            <a-card class="page-card" :bordered="false" title="已提交">{{ results.submittedCount }}</a-card>
-          </a-col>
-          <a-col :xs="24" :lg="6">
-            <a-card class="page-card" :bordered="false" title="未提交">{{ results.pendingCount }}</a-card>
-          </a-col>
-          <a-col :xs="24" :lg="6">
-            <a-card class="page-card" :bordered="false" title="题目数">{{ results.questionCount }}</a-card>
-          </a-col>
-        </a-row>
+        <a-space direction="vertical" size="large" style="display: flex">
+          <SurveyStatsPanel
+            :results="results"
+            :exporting="exporting"
+            :export-error="exportError"
+            @export="void exportWorkbook(results.surveyId)"
+          />
+          <SurveyQuestionSummaryPanel
+            :items="questionSummaryItems"
+            :loading="questionSummaryLoading"
+            :error="questionSummaryError"
+          />
+          <SurveyAudienceProgressPanel
+            :items="audienceProgressItems"
+            :loading="audienceProgressLoading"
+            :error="audienceProgressError"
+            :survey-type="results.surveyType"
+          />
+          <SurveySubmissionPanel :items="submissionItems" :loading="submissionLoading" :error="submissionError" />
+          <SurveyAuditLogPanel :items="auditLogs" :loading="auditLoading" :error="auditError" />
+        </a-space>
       </template>
     </a-spin>
   </a-space>
 </template>
 
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 import { useRoute } from "vue-router";
+import SurveyAuditLogPanel from "@/components/surveys/SurveyAuditLogPanel.vue";
+import SurveyAudienceProgressPanel from "@/components/surveys/SurveyAudienceProgressPanel.vue";
+import SurveyQuestionSummaryPanel from "@/components/surveys/SurveyQuestionSummaryPanel.vue";
+import SurveyStatsPanel from "@/components/surveys/SurveyStatsPanel.vue";
+import SurveySubmissionPanel from "@/components/surveys/SurveySubmissionPanel.vue";
+import { useSurveyAudienceProgress } from "./useSurveyAudienceProgress";
+import { useSurveyAuditLogs } from "./useSurveyAuditLogs";
+import { useSurveyResultsExport } from "./useSurveyResultsExport";
+import { useSurveyQuestionSummaries } from "./useSurveyQuestionSummaries";
+import { useSurveyResultSubmissions } from "./useSurveyResultSubmissions";
 import { useSurveyResults } from "./useSurveyResults";
 
 const route = useRoute();
 const { error, load, loading, results } = useSurveyResults();
+const { error: auditError, items: auditLogs, load: loadAuditLogs, loading: auditLoading } = useSurveyAuditLogs();
+const { error: exportError, exportWorkbook, exporting, message: exportMessage } = useSurveyResultsExport();
+const { error: audienceProgressError, items: audienceProgressItems, load: loadAudienceProgress, loading: audienceProgressLoading } =
+  useSurveyAudienceProgress();
+const { error: questionSummaryError, items: questionSummaryItems, load: loadQuestionSummaries, loading: questionSummaryLoading } =
+  useSurveyQuestionSummaries();
+const { error: submissionError, items: submissionItems, load: loadSubmissions, loading: submissionLoading } =
+  useSurveyResultSubmissions();
+const pageLoading = computed(
+  () =>
+    loading.value ||
+    questionSummaryLoading.value ||
+    audienceProgressLoading.value ||
+    submissionLoading.value ||
+    auditLoading.value
+);
 
 onMounted(() => {
-  void load(Number(route.params.id));
+  void loadPage();
 });
+
+async function loadPage() {
+  const surveyId = Number(route.params.id);
+
+  await load(surveyId);
+
+  const detailLoads = [loadQuestionSummaries(surveyId), loadSubmissions(surveyId), loadAuditLogs(surveyId)];
+  if (results.value?.surveyType === "named") {
+    detailLoads.push(loadAudienceProgress(surveyId));
+  }
+
+  await Promise.all(detailLoads);
+}
 </script>

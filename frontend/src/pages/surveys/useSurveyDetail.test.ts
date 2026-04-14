@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import * as surveysApi from "@/api/surveys";
+import { SurveyApiError } from "@/components/surveys/ErrorState";
 import { useSurveyDetail } from "./useSurveyDetail";
 
 describe("useSurveyDetail", () => {
@@ -88,5 +89,20 @@ describe("useSurveyDetail", () => {
       "1. [Single Choice] How clear was the brief? (required) Options: Clear / Needs work",
       "2. [Text] What should improve next? Multi line, 10-200 chars"
     ]);
+  });
+
+  it("maps typed survey api errors into user-friendly detail error state", async () => {
+    vi.spyOn(surveysApi, "getSurveyDetail").mockRejectedValue(new SurveyApiError("SURVEY_ARCHIVED"));
+
+    const model = useSurveyDetail();
+    await model.load(9);
+    await nextTick();
+
+    expect(model.detail.value).toBeNull();
+    expect(model.error.value).toBe("该问卷已归档，当前不能继续访问。");
+    expect(model.errorState.value).toMatchObject({
+      code: "SURVEY_ARCHIVED",
+      title: "问卷已归档"
+    });
   });
 });

@@ -831,6 +831,320 @@ func TestGetNamedSurveyFormRefillsLatestSubmission(t *testing.T) {
 	}
 }
 
+func TestGetSurveyResultSubmissions(t *testing.T) {
+	app, err := New(config.Config{AppEnv: "test", AppPort: "8080", StoreDriver: "memory"})
+	if err != nil {
+		t.Fatalf("expected no bootstrap error, got %v", err)
+	}
+
+	createBody := map[string]any{
+		"actorId": 1001,
+		"title":   "Submission Detail Survey",
+		"type":    "named",
+		"questions": []map[string]any{
+			{"title": "Question 1", "type": "single"},
+			{"title": "Question 2", "type": "text"},
+		},
+		"audienceRules": []map[string]any{
+			{"type": "named_user", "targetUserId": 2001},
+		},
+	}
+	payload, _ := json.Marshal(createBody)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys", bytes.NewReader(payload))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(createRec, createReq)
+
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("expected create response to unmarshal, got %v", err)
+	}
+
+	publishReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/publish", bytes.NewReader([]byte(`{"publishedAt":"2026-04-14T10:00:00+08:00"}`)))
+	publishReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), publishReq)
+
+	submitReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/submissions", bytes.NewReader([]byte(`{
+		"submitterId":2001,
+		"submitterName":"Demo User",
+		"answers":[
+			{"questionTitle":"Question 1","questionType":"single","value":"A"},
+			{"questionTitle":"Question 2","questionType":"text","value":"first"}
+		]
+	}`)))
+	submitReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), submitReq)
+
+	resultsReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/submissions", nil)
+	resultsRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(resultsRec, resultsReq)
+
+	if resultsRec.Code != http.StatusOK {
+		t.Fatalf("expected result submissions status 200, got %d", resultsRec.Code)
+	}
+
+	var response struct {
+		Items []struct {
+			SubmissionID  int64 `json:"submissionId"`
+			SubmitterID   int64 `json:"submitterId"`
+			SubmitterName string `json:"submitterName"`
+			Answers       []struct {
+				QuestionTitle string `json:"questionTitle"`
+				Value         string `json:"value"`
+			} `json:"answers"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(resultsRec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("expected result submissions response to unmarshal, got %v", err)
+	}
+	if len(response.Items) != 1 || response.Items[0].SubmitterName != "Demo User" {
+		t.Fatalf("expected one returned submission, got %+v", response.Items)
+	}
+	if len(response.Items[0].Answers) != 2 || response.Items[0].Answers[1].Value != "first" {
+		t.Fatalf("expected answers to be serialized, got %+v", response.Items[0].Answers)
+	}
+}
+
+func TestGetSurveyQuestionSummaries(t *testing.T) {
+	app, err := New(config.Config{AppEnv: "test", AppPort: "8080", StoreDriver: "memory"})
+	if err != nil {
+		t.Fatalf("expected no bootstrap error, got %v", err)
+	}
+
+	createBody := map[string]any{
+		"actorId": 1001,
+		"title":   "Question Summary Route Survey",
+		"type":    "anonymous",
+		"questions": []map[string]any{
+			{"title": "Question 1", "type": "single", "options": []map[string]any{{"content": "A"}, {"content": "B"}}},
+			{"title": "Question 2", "type": "text"},
+		},
+	}
+	payload, _ := json.Marshal(createBody)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys", bytes.NewReader(payload))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(createRec, createReq)
+
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("expected create response to unmarshal, got %v", err)
+	}
+
+	publishReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/publish", bytes.NewReader([]byte(`{"publishedAt":"2026-04-14T10:00:00+08:00"}`)))
+	publishReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), publishReq)
+
+	submitReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/submissions", bytes.NewReader([]byte(`{
+		"submitterName":"Anonymous",
+		"answers":[
+			{"questionTitle":"Question 1","questionType":"single","value":"A"},
+			{"questionTitle":"Question 2","questionType":"text","value":"first"}
+		]
+	}`)))
+	submitReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), submitReq)
+
+	statsReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/question-stats", nil)
+	statsRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(statsRec, statsReq)
+
+	if statsRec.Code != http.StatusOK {
+		t.Fatalf("expected question stats status 200, got %d", statsRec.Code)
+	}
+
+	var response struct {
+		Items []struct {
+			QuestionTitle string `json:"questionTitle"`
+			ResponseCount int    `json:"responseCount"`
+			OptionCounts  []struct {
+				Option string `json:"option"`
+				Count  int    `json:"count"`
+			} `json:"optionCounts"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(statsRec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("expected question stats response to unmarshal, got %v", err)
+	}
+	if len(response.Items) != 2 || response.Items[0].QuestionTitle != "Question 1" {
+		t.Fatalf("expected question stats items, got %+v", response.Items)
+	}
+	if response.Items[0].OptionCounts[0].Count != 1 {
+		t.Fatalf("expected option count to be serialized, got %+v", response.Items[0].OptionCounts)
+	}
+}
+
+func TestGetSurveyAudienceProgress(t *testing.T) {
+	app, err := New(config.Config{AppEnv: "test", AppPort: "8080", StoreDriver: "memory"})
+	if err != nil {
+		t.Fatalf("expected no bootstrap error, got %v", err)
+	}
+
+	createBody := map[string]any{
+		"actorId": 1001,
+		"title":   "Audience Progress Route Survey",
+		"type":    "named",
+		"questions": []map[string]any{
+			{"title": "Question 1", "type": "single"},
+		},
+		"audienceRules": []map[string]any{
+			{"type": "named_user", "targetUserId": 2001},
+			{"type": "named_org", "targetOrgId": "org-south"},
+		},
+	}
+	payload, _ := json.Marshal(createBody)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys", bytes.NewReader(payload))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(createRec, createReq)
+
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("expected create response to unmarshal, got %v", err)
+	}
+
+	publishReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/publish", bytes.NewReader([]byte(`{"publishedAt":"2026-04-14T10:00:00+08:00"}`)))
+	publishReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), publishReq)
+
+	submitReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/submissions", bytes.NewReader([]byte(`{
+		"submitterId":2001,
+		"submitterName":"Demo User",
+		"answers":[{"questionTitle":"Question 1","questionType":"single","value":"A"}]
+	}`)))
+	submitReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), submitReq)
+
+	progressReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/audience-progress", nil)
+	progressRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(progressRec, progressReq)
+
+	if progressRec.Code != http.StatusOK {
+		t.Fatalf("expected audience progress status 200, got %d", progressRec.Code)
+	}
+
+	var response struct {
+		Items []struct {
+			UserID    int64  `json:"userId"`
+			OrgID     string `json:"orgId"`
+			Submitted bool   `json:"submitted"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(progressRec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("expected audience progress response to unmarshal, got %v", err)
+	}
+	if len(response.Items) != 2 || !response.Items[0].Submitted {
+		t.Fatalf("expected audience progress items, got %+v", response.Items)
+	}
+}
+
+func TestGetSurveyResultsScopesDepartmentLeaderAndBlocksAnonymous(t *testing.T) {
+	app, err := New(config.Config{AppEnv: "test", AppPort: "8080", StoreDriver: "memory"})
+	if err != nil {
+		t.Fatalf("expected no bootstrap error, got %v", err)
+	}
+
+	createBody := map[string]any{
+		"actorId": 1001,
+		"title":   "Scoped Result Route Survey",
+		"type":    "named",
+		"questions": []map[string]any{
+			{"title": "Question 1", "type": "single"},
+		},
+		"audienceRules": []map[string]any{
+			{"type": "named_org", "targetOrgId": "org-east"},
+			{"type": "named_org", "targetOrgId": "org-south"},
+		},
+	}
+	payload, _ := json.Marshal(createBody)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys", bytes.NewReader(payload))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(createRec, createReq)
+
+	var created struct{ ID int64 `json:"id"` }
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("expected create response to unmarshal, got %v", err)
+	}
+
+	publishReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/publish", bytes.NewReader([]byte(`{"publishedAt":"2026-04-14T10:00:00+08:00"}`)))
+	publishReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), publishReq)
+
+	submitEastReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/submissions", bytes.NewReader([]byte(`{
+		"submitterId":2001,
+		"submitterName":"East User",
+		"answers":[{"questionTitle":"Question 1","questionType":"single","value":"A"}]
+	}`)))
+	submitEastReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), submitEastReq)
+
+	submitSouthReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/submissions", bytes.NewReader([]byte(`{
+		"submitterId":2002,
+		"submitterName":"South User",
+		"answers":[{"questionTitle":"Question 1","questionType":"single","value":"B"}]
+	}`)))
+	submitSouthReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), submitSouthReq)
+
+	scopedReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/results?userId=4001&role=department_leader&orgId=org-east", nil)
+	scopedRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(scopedRec, scopedReq)
+
+	if scopedRec.Code != http.StatusOK {
+		t.Fatalf("expected scoped results status 200, got %d", scopedRec.Code)
+	}
+
+	var scoped struct {
+		TargetCount    int `json:"targetCount"`
+		SubmittedCount int `json:"submittedCount"`
+		PendingCount   int `json:"pendingCount"`
+	}
+	if err := json.Unmarshal(scopedRec.Body.Bytes(), &scoped); err != nil {
+		t.Fatalf("expected scoped results response to unmarshal, got %v", err)
+	}
+	if scoped.TargetCount != 1 || scoped.SubmittedCount != 1 || scoped.PendingCount != 0 {
+		t.Fatalf("expected leader-scoped result counts, got %+v", scoped)
+	}
+
+	anonymousBody := map[string]any{
+		"actorId": 1001,
+		"title":   "Anonymous Blocked Survey",
+		"type":    "anonymous",
+		"questions": []map[string]any{
+			{"title": "Question 1", "type": "single"},
+		},
+	}
+	anonymousPayload, _ := json.Marshal(anonymousBody)
+	anonymousCreateReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys", bytes.NewReader(anonymousPayload))
+	anonymousCreateReq.Header.Set("Content-Type", "application/json")
+	anonymousCreateRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(anonymousCreateRec, anonymousCreateReq)
+
+	var anonymousCreated struct{ ID int64 `json:"id"` }
+	if err := json.Unmarshal(anonymousCreateRec.Body.Bytes(), &anonymousCreated); err != nil {
+		t.Fatalf("expected anonymous create response to unmarshal, got %v", err)
+	}
+
+	anonymousPublishReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(anonymousCreated.ID)+"/publish", bytes.NewReader([]byte(`{"publishedAt":"2026-04-14T10:00:00+08:00"}`)))
+	anonymousPublishReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), anonymousPublishReq)
+
+	blockedReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(anonymousCreated.ID)+"/results?userId=4001&role=department_leader&orgId=org-east", nil)
+	blockedRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(blockedRec, blockedReq)
+
+	if blockedRec.Code != http.StatusForbidden {
+		t.Fatalf("expected anonymous leader results status 403, got %d", blockedRec.Code)
+	}
+}
+
 func TestMyNotificationsRoutes(t *testing.T) {
 	app, err := New(config.Config{AppEnv: "test", AppPort: "8080", StoreDriver: "memory"})
 	if err != nil {
@@ -890,6 +1204,208 @@ func TestMyNotificationsRoutes(t *testing.T) {
 	app.engine.ServeHTTP(readRec, readReq)
 	if readRec.Code != http.StatusOK {
 		t.Fatalf("expected read status 200, got %d", readRec.Code)
+	}
+}
+
+func TestSurveyLifecycleRoutesAndFormErrorCodes(t *testing.T) {
+	app, err := New(config.Config{AppEnv: "test", AppPort: "8080", StoreDriver: "memory"})
+	if err != nil {
+		t.Fatalf("expected no bootstrap error, got %v", err)
+	}
+
+	createBody := map[string]any{
+		"actorId":     1001,
+		"title":       "Lifecycle Error Survey",
+		"description": "Error-state route test",
+		"type":        "named",
+		"questions":   []map[string]any{{"title": "Question 1", "type": "single"}},
+		"audienceRules": []map[string]any{
+			{"type": "named_user", "targetUserId": 2001},
+		},
+	}
+	payload, _ := json.Marshal(createBody)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys", bytes.NewReader(payload))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(createRec, createReq)
+
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("expected create response to unmarshal, got %v", err)
+	}
+
+	publishReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/publish", bytes.NewReader([]byte(`{"publishedAt":"2026-04-15T10:00:00+08:00"}`)))
+	publishReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), publishReq)
+
+	formWithoutLoginReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/form", nil)
+	formWithoutLoginRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(formWithoutLoginRec, formWithoutLoginReq)
+	if formWithoutLoginRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected login-required status 401, got %d", formWithoutLoginRec.Code)
+	}
+	if !strings.Contains(formWithoutLoginRec.Body.String(), `"code":"LOGIN_REQUIRED"`) {
+		t.Fatalf("expected login-required code, got %s", formWithoutLoginRec.Body.String())
+	}
+
+	formRemovedReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/form?userId=3001", nil)
+	formRemovedRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(formRemovedRec, formRemovedReq)
+	if formRemovedRec.Code != http.StatusForbidden {
+		t.Fatalf("expected removed-from-audience status 403, got %d", formRemovedRec.Code)
+	}
+	if !strings.Contains(formRemovedRec.Body.String(), `"code":"REMOVED_FROM_AUDIENCE"`) {
+		t.Fatalf("expected removed-from-audience code, got %s", formRemovedRec.Body.String())
+	}
+
+	closeReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/close", bytes.NewReader([]byte(`{"closedAt":"2026-04-15T12:00:00+08:00","reason":"manual_close"}`)))
+	closeReq.Header.Set("Content-Type", "application/json")
+	closeRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(closeRec, closeReq)
+	if closeRec.Code != http.StatusOK {
+		t.Fatalf("expected close status 200, got %d", closeRec.Code)
+	}
+
+	formClosedReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/form?userId=2001", nil)
+	formClosedRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(formClosedRec, formClosedReq)
+	if formClosedRec.Code != http.StatusGone {
+		t.Fatalf("expected closed status 410, got %d", formClosedRec.Code)
+	}
+	if !strings.Contains(formClosedRec.Body.String(), `"code":"SURVEY_CLOSED"`) {
+		t.Fatalf("expected survey-closed code, got %s", formClosedRec.Body.String())
+	}
+
+	archiveReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/archive", bytes.NewReader([]byte(`{"actorId":1001,"archivedAt":"2026-04-15T13:00:00+08:00"}`)))
+	archiveReq.Header.Set("Content-Type", "application/json")
+	archiveRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(archiveRec, archiveReq)
+	if archiveRec.Code != http.StatusOK {
+		t.Fatalf("expected archive status 200, got %d", archiveRec.Code)
+	}
+
+	formArchivedReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/form?userId=2001", nil)
+	formArchivedRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(formArchivedRec, formArchivedReq)
+	if formArchivedRec.Code != http.StatusGone {
+		t.Fatalf("expected archived status 410, got %d", formArchivedRec.Code)
+	}
+	if !strings.Contains(formArchivedRec.Body.String(), `"code":"SURVEY_ARCHIVED"`) {
+		t.Fatalf("expected survey-archived code, got %s", formArchivedRec.Body.String())
+	}
+
+	deleteWithoutConfirmReq := httptest.NewRequest(http.MethodDelete, "/api/v1/surveys/"+int64ToString(created.ID), bytes.NewReader([]byte(`{"actorId":1001,"confirmed":false}`)))
+	deleteWithoutConfirmReq.Header.Set("Content-Type", "application/json")
+	deleteWithoutConfirmRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(deleteWithoutConfirmRec, deleteWithoutConfirmReq)
+	if deleteWithoutConfirmRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected delete-without-confirm status 400, got %d", deleteWithoutConfirmRec.Code)
+	}
+	if !strings.Contains(deleteWithoutConfirmRec.Body.String(), `"code":"DELETE_CONFIRMATION_REQUIRED"`) {
+		t.Fatalf("expected delete confirmation code, got %s", deleteWithoutConfirmRec.Body.String())
+	}
+
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/api/v1/surveys/"+int64ToString(created.ID), bytes.NewReader([]byte(`{"actorId":1001,"confirmed":true,"deletedAt":"2026-04-15T14:00:00+08:00"}`)))
+	deleteReq.Header.Set("Content-Type", "application/json")
+	deleteRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(deleteRec, deleteReq)
+	if deleteRec.Code != http.StatusOK {
+		t.Fatalf("expected delete status 200, got %d", deleteRec.Code)
+	}
+
+	formDeletedReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/form?userId=2001", nil)
+	formDeletedRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(formDeletedRec, formDeletedReq)
+	if formDeletedRec.Code != http.StatusGone {
+		t.Fatalf("expected deleted status 410, got %d", formDeletedRec.Code)
+	}
+	if !strings.Contains(formDeletedRec.Body.String(), `"code":"SURVEY_DELETED"`) {
+		t.Fatalf("expected survey-deleted code, got %s", formDeletedRec.Body.String())
+	}
+}
+
+func TestSurveyAuditLogRouteRespectsVisibility(t *testing.T) {
+	app, err := New(config.Config{AppEnv: "test", AppPort: "8080", StoreDriver: "memory"})
+	if err != nil {
+		t.Fatalf("expected no bootstrap error, got %v", err)
+	}
+
+	createBody := map[string]any{
+		"actorId":     1001,
+		"title":       "Audit Route Survey",
+		"description": "Audit route test",
+		"type":        "named",
+		"questions":   []map[string]any{{"title": "Question 1", "type": "single"}},
+		"audienceRules": []map[string]any{
+			{"type": "named_user", "targetUserId": 2001},
+		},
+		"accessGrants": []map[string]any{
+			{"userId": 3001, "type": "collaborator"},
+		},
+	}
+	payload, _ := json.Marshal(createBody)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys", bytes.NewReader(payload))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(createRec, createReq)
+
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("expected create response to unmarshal, got %v", err)
+	}
+
+	publishReq := httptest.NewRequest(http.MethodPost, "/api/v1/surveys/"+int64ToString(created.ID)+"/publish", bytes.NewReader([]byte(`{"publishedAt":"2026-04-15T10:00:00+08:00"}`)))
+	publishReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), publishReq)
+
+	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/surveys/"+int64ToString(created.ID), bytes.NewReader([]byte(`{
+		"actorId":1001,
+		"title":"Audit Route Survey Updated",
+		"description":"Audit route test updated",
+		"audienceRules":[{"type":"named_user","targetUserId":2001},{"type":"named_org","targetOrgId":"org-east"}],
+		"accessGrants":[{"userId":3001,"type":"collaborator"}]
+	}`)))
+	updateReq.Header.Set("Content-Type", "application/json")
+	app.engine.ServeHTTP(httptest.NewRecorder(), updateReq)
+
+	creatorReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/audit-logs?userId=1001", nil)
+	creatorRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(creatorRec, creatorReq)
+	if creatorRec.Code != http.StatusOK {
+		t.Fatalf("expected creator audit log status 200, got %d", creatorRec.Code)
+	}
+
+	var creatorResponse struct {
+		Items []struct {
+			ActionType string `json:"actionType"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(creatorRec.Body.Bytes(), &creatorResponse); err != nil {
+		t.Fatalf("expected creator response to unmarshal, got %v", err)
+	}
+	if len(creatorResponse.Items) < 3 {
+		t.Fatalf("expected publish/edit/audience logs, got %+v", creatorResponse.Items)
+	}
+
+	collaboratorReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/audit-logs?userId=3001", nil)
+	collaboratorRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(collaboratorRec, collaboratorReq)
+	if collaboratorRec.Code != http.StatusOK {
+		t.Fatalf("expected collaborator audit log status 200, got %d", collaboratorRec.Code)
+	}
+
+	outsiderReq := httptest.NewRequest(http.MethodGet, "/api/v1/surveys/"+int64ToString(created.ID)+"/audit-logs?userId=4001", nil)
+	outsiderRec := httptest.NewRecorder()
+	app.engine.ServeHTTP(outsiderRec, outsiderReq)
+	if outsiderRec.Code != http.StatusForbidden {
+		t.Fatalf("expected outsider audit log status 403, got %d", outsiderRec.Code)
+	}
+	if !strings.Contains(outsiderRec.Body.String(), `"code":"NO_ACCESS"`) {
+		t.Fatalf("expected outsider no-access code, got %s", outsiderRec.Body.String())
 	}
 }
 

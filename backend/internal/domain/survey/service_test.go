@@ -405,6 +405,280 @@ func TestPublishNamedSurveyCreatesUnreadNotificationsAndMarksRead(t *testing.T) 
 	}
 }
 
+func TestListResultSubmissionsReturnsEffectiveAnswers(t *testing.T) {
+	service := NewService()
+	now := time.Date(2026, 4, 14, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+	created, err := service.Create(CreateSurveyInput{
+		ActorID: 1001,
+		Title:   "Result Submission Survey",
+		Type:    TypeNamed,
+		AudienceRules: []AudienceRule{
+			{Type: AudienceNamedUser, TargetUserID: 2001},
+		},
+		Questions: []Question{
+			{Title: "Question 1", Type: QuestionTypeSingle},
+			{Title: "Question 2", Type: QuestionTypeText},
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected create to succeed, got %v", err)
+	}
+	if _, err := service.Publish(created.ID, now); err != nil {
+		t.Fatalf("expected publish to succeed, got %v", err)
+	}
+
+	if _, err := service.Submit(SubmitInput{
+		SurveyID:      created.ID,
+		SubmitterID:   2001,
+		SubmitterName: "Demo User",
+		Answers: []SubmissionAnswer{
+			{QuestionTitle: "Question 1", QuestionType: QuestionTypeSingle, Value: "B"},
+			{QuestionTitle: "Question 2", QuestionType: QuestionTypeText, Value: "second"},
+		},
+	}); err != nil {
+		t.Fatalf("expected submit to succeed, got %v", err)
+	}
+
+	submissions, err := service.ListResultSubmissions(created.ID)
+	if err != nil {
+		t.Fatalf("expected result submissions to load, got %v", err)
+	}
+	if len(submissions) != 1 {
+		t.Fatalf("expected one effective submission, got %+v", submissions)
+	}
+	if submissions[0].SubmitterName != "Demo User" {
+		t.Fatalf("expected submitter name to be preserved, got %+v", submissions[0])
+	}
+	if len(submissions[0].Answers) != 2 || submissions[0].Answers[1].Value != "second" {
+		t.Fatalf("expected submission answers to be returned, got %+v", submissions[0].Answers)
+	}
+}
+
+func TestListQuestionSummariesAggregatesSingleMultipleAndTextAnswers(t *testing.T) {
+	service := NewService()
+	now := time.Date(2026, 4, 14, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+	created, err := service.Create(CreateSurveyInput{
+		ActorID: 1001,
+		Title:   "Question Summary Survey",
+		Type:    TypeAnonymous,
+		Questions: []Question{
+			{
+				Title:   "Question 1",
+				Type:    QuestionTypeSingle,
+				Options: []Option{{Content: "A"}, {Content: "B"}},
+			},
+			{
+				Title:   "Question 2",
+				Type:    QuestionTypeMultiple,
+				Options: []Option{{Content: "X"}, {Content: "Y"}, {Content: "Z"}},
+			},
+			{
+				Title: "Question 3",
+				Type:  QuestionTypeText,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected create to succeed, got %v", err)
+	}
+	if _, err := service.Publish(created.ID, now); err != nil {
+		t.Fatalf("expected publish to succeed, got %v", err)
+	}
+
+	_, _ = service.Submit(SubmitInput{
+		SurveyID:      created.ID,
+		SubmitterName: "Anonymous",
+		Answers: []SubmissionAnswer{
+			{QuestionTitle: "Question 1", QuestionType: QuestionTypeSingle, Value: "A"},
+			{QuestionTitle: "Question 2", QuestionType: QuestionTypeMultiple, Value: "X, Y"},
+			{QuestionTitle: "Question 3", QuestionType: QuestionTypeText, Value: "first feedback"},
+		},
+	})
+	_, _ = service.Submit(SubmitInput{
+		SurveyID:      created.ID,
+		SubmitterName: "Anonymous",
+		Answers: []SubmissionAnswer{
+			{QuestionTitle: "Question 1", QuestionType: QuestionTypeSingle, Value: "B"},
+			{QuestionTitle: "Question 2", QuestionType: QuestionTypeMultiple, Value: "Y"},
+			{QuestionTitle: "Question 3", QuestionType: QuestionTypeText, Value: "second feedback"},
+		},
+	})
+
+	summaries, err := service.ListQuestionSummaries(created.ID)
+	if err != nil {
+		t.Fatalf("expected question summaries to load, got %v", err)
+	}
+	if len(summaries) != 3 {
+		t.Fatalf("expected 3 question summaries, got %+v", summaries)
+	}
+	if summaries[0].QuestionTitle != "Question 1" || summaries[0].OptionCounts[0].Count != 1 || summaries[0].OptionCounts[1].Count != 1 {
+		t.Fatalf("expected single-choice counts, got %+v", summaries[0])
+	}
+	if summaries[1].QuestionTitle != "Question 2" || summaries[1].OptionCounts[1].Count != 2 {
+		t.Fatalf("expected multi-choice aggregated counts, got %+v", summaries[1])
+	}
+	if summaries[2].QuestionTitle != "Question 3" || summaries[2].ResponseCount != 2 || summaries[2].SampleAnswers[0] != "first feedback" {
+		t.Fatalf("expected text summaries with samples, got %+v", summaries[2])
+	}
+}
+
+func TestListAudienceProgressReturnsDeduplicatedNamedRecipients(t *testing.T) {
+	service := NewService()
+	now := time.Date(2026, 4, 14, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+	created, err := service.Create(CreateSurveyInput{
+		ActorID: 1001,
+		Title:   "Audience Progress Survey",
+		Type:    TypeNamed,
+		AudienceRules: []AudienceRule{
+			{Type: AudienceNamedUser, TargetUserID: 2001},
+			{Type: AudienceNamedOrg, TargetOrgID: "org-east"},
+			{Type: AudienceNamedUser, TargetUserID: 2002},
+		},
+		Questions: []Question{{Title: "Question 1", Type: QuestionTypeSingle}},
+	})
+	if err != nil {
+		t.Fatalf("expected create to succeed, got %v", err)
+	}
+	if _, err := service.Publish(created.ID, now); err != nil {
+		t.Fatalf("expected publish to succeed, got %v", err)
+	}
+	if _, err := service.Submit(SubmitInput{
+		SurveyID:      created.ID,
+		SubmitterID:   2001,
+		SubmitterName: "Demo User",
+		Answers: []SubmissionAnswer{
+			{QuestionTitle: "Question 1", QuestionType: QuestionTypeSingle, Value: "A"},
+		},
+	}); err != nil {
+		t.Fatalf("expected submit to succeed, got %v", err)
+	}
+
+	progress, err := service.ListAudienceProgress(created.ID)
+	if err != nil {
+		t.Fatalf("expected audience progress to load, got %v", err)
+	}
+	if len(progress) != 2 {
+		t.Fatalf("expected deduplicated audience recipients, got %+v", progress)
+	}
+	if progress[0].UserID != 2001 || !progress[0].Submitted {
+		t.Fatalf("expected first recipient submitted, got %+v", progress[0])
+	}
+	if progress[1].UserID != 2002 || progress[1].Submitted {
+		t.Fatalf("expected second recipient pending, got %+v", progress[1])
+	}
+}
+
+func TestDepartmentLeaderGetsScopedNamedResultsAndAnonymousIsBlocked(t *testing.T) {
+	directory := NewStaticAudienceDirectory(
+		map[int64]string{
+			2001: "org-east",
+			2002: "org-south",
+			2003: "org-east-sh",
+		},
+		map[string][]int64{
+			"org-east":    {2001},
+			"org-south":   {2002},
+			"org-east-sh": {2003},
+		},
+		[]int64{2001, 2002, 2003},
+	)
+	service := NewServiceWithDependencies(NewInMemoryRepository(), directory)
+	now := time.Date(2026, 4, 14, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+	named, err := service.Create(CreateSurveyInput{
+		ActorID: 1001,
+		Title:   "Scoped Named Survey",
+		Type:    TypeNamed,
+		AudienceRules: []AudienceRule{
+			{Type: AudienceNamedOrg, TargetOrgID: "org-east"},
+			{Type: AudienceNamedOrg, TargetOrgID: "org-east-sh"},
+			{Type: AudienceNamedOrg, TargetOrgID: "org-south"},
+		},
+		Questions: []Question{{Title: "Question 1", Type: QuestionTypeSingle}},
+	})
+	if err != nil {
+		t.Fatalf("expected named create to succeed, got %v", err)
+	}
+	if _, err := service.Publish(named.ID, now); err != nil {
+		t.Fatalf("expected named publish to succeed, got %v", err)
+	}
+	_, _ = service.Submit(SubmitInput{
+		SurveyID:      named.ID,
+		SubmitterID:   2001,
+		SubmitterName: "East User",
+		Answers:       []SubmissionAnswer{{QuestionTitle: "Question 1", QuestionType: QuestionTypeSingle, Value: "A"}},
+	})
+	_, _ = service.Submit(SubmitInput{
+		SurveyID:      named.ID,
+		SubmitterID:   2002,
+		SubmitterName: "South User",
+		Answers:       []SubmissionAnswer{{QuestionTitle: "Question 1", QuestionType: QuestionTypeSingle, Value: "B"}},
+	})
+
+	leader := Actor{UserID: 4001, Roles: []SystemRole{RoleDepartmentLeader}, OrgID: "org-east"}
+	results, err := service.GetResultsForActor(named.ID, leader)
+	if err != nil {
+		t.Fatalf("expected scoped named results, got %v", err)
+	}
+	if results.TargetCount != 2 || results.SubmittedCount != 1 || results.PendingCount != 1 {
+		t.Fatalf("expected leader-scoped counts, got %+v", results)
+	}
+
+	submissions, err := service.ListResultSubmissionsForActor(named.ID, leader)
+	if err != nil {
+		t.Fatalf("expected scoped submissions, got %v", err)
+	}
+	if len(submissions) != 1 || submissions[0].SubmitterID != 2001 {
+		t.Fatalf("expected leader to only see east subtree submissions, got %+v", submissions)
+	}
+
+	anonymous, err := service.Create(CreateSurveyInput{
+		ActorID:   1001,
+		Title:     "Anonymous Survey",
+		Type:      TypeAnonymous,
+		Questions: []Question{{Title: "Question 1", Type: QuestionTypeSingle}},
+	})
+	if err != nil {
+		t.Fatalf("expected anonymous create to succeed, got %v", err)
+	}
+	if _, err := service.Publish(anonymous.ID, now); err != nil {
+		t.Fatalf("expected anonymous publish to succeed, got %v", err)
+	}
+
+	if _, err := service.GetResultsForActor(anonymous.ID, leader); err != ErrUnauthorized {
+		t.Fatalf("expected leader anonymous results to be blocked, got %v", err)
+	}
+}
+
+func TestMemberWithoutGrantCannotViewResults(t *testing.T) {
+	service := NewService()
+	now := time.Date(2026, 4, 14, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+	created, err := service.Create(CreateSurveyInput{
+		ActorID:   1001,
+		Title:     "Protected Result Survey",
+		Type:      TypeNamed,
+		Questions: []Question{{Title: "Question 1", Type: QuestionTypeSingle}},
+		AudienceRules: []AudienceRule{
+			{Type: AudienceNamedUser, TargetUserID: 2001},
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected create to succeed, got %v", err)
+	}
+	if _, err := service.Publish(created.ID, now); err != nil {
+		t.Fatalf("expected publish to succeed, got %v", err)
+	}
+
+	member := Actor{UserID: 5001, Roles: []SystemRole{RoleMember}, OrgID: "org-west"}
+	if _, err := service.GetResultsForActor(created.ID, member); err != ErrUnauthorized {
+		t.Fatalf("expected member results access to be blocked, got %v", err)
+	}
+}
+
 func TestListTodosUsesInjectedAudienceDirectoryForOrgVisibility(t *testing.T) {
 	repository := NewInMemoryRepository()
 	directory := NewStaticAudienceDirectory(
@@ -561,5 +835,83 @@ func TestExportResultsWorkbookIncludesSummaryAndSubmissionRows(t *testing.T) {
 	}
 	if answerValue != "A" {
 		t.Fatalf("expected exported answer value A, got %s", answerValue)
+	}
+}
+
+func TestDepartmentLeaderExportWorkbookIsScopedToVisibleOrg(t *testing.T) {
+	directory := NewStaticAudienceDirectory(
+		map[int64]string{
+			2001: "org-east",
+			2002: "org-south",
+		},
+		map[string][]int64{
+			"org-east":  {2001},
+			"org-south": {2002},
+		},
+		[]int64{2001, 2002},
+	)
+	service := NewServiceWithDependencies(NewInMemoryRepository(), directory)
+	now := time.Date(2026, 4, 14, 17, 0, 0, 0, time.FixedZone("CST", 8*3600))
+
+	created, err := service.Create(CreateSurveyInput{
+		ActorID: 1001,
+		Title:   "Scoped Export Survey",
+		Type:    TypeNamed,
+		Questions: []Question{
+			{Title: "Question 1", Type: QuestionTypeSingle},
+		},
+		AudienceRules: []AudienceRule{
+			{Type: AudienceNamedOrg, TargetOrgID: "org-east"},
+			{Type: AudienceNamedOrg, TargetOrgID: "org-south"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected create to succeed, got %v", err)
+	}
+	if _, err := service.Publish(created.ID, now); err != nil {
+		t.Fatalf("expected publish to succeed, got %v", err)
+	}
+	_, _ = service.Submit(SubmitInput{
+		SurveyID:      created.ID,
+		SubmitterID:   2001,
+		SubmitterName: "East User",
+		Answers:       []SubmissionAnswer{{QuestionTitle: "Question 1", QuestionType: QuestionTypeSingle, Value: "A"}},
+	})
+	_, _ = service.Submit(SubmitInput{
+		SurveyID:      created.ID,
+		SubmitterID:   2002,
+		SubmitterName: "South User",
+		Answers:       []SubmissionAnswer{{QuestionTitle: "Question 1", QuestionType: QuestionTypeSingle, Value: "B"}},
+	})
+
+	workbook, err := service.ExportResultsWorkbookForActor(created.ID, Actor{
+		UserID: 4001,
+		Roles:  []SystemRole{RoleDepartmentLeader},
+		OrgID:  "org-east",
+	})
+	if err != nil {
+		t.Fatalf("expected scoped export to succeed, got %v", err)
+	}
+
+	file, err := excelize.OpenReader(bytes.NewReader(workbook))
+	if err != nil {
+		t.Fatalf("expected workbook bytes to be readable, got %v", err)
+	}
+	defer file.Close()
+
+	submitterName, err := file.GetCellValue("Submissions", "C2")
+	if err != nil {
+		t.Fatalf("expected first submission row to be readable, got %v", err)
+	}
+	if submitterName != "East User" {
+		t.Fatalf("expected east row to remain in scoped export, got %s", submitterName)
+	}
+
+	extraSubmitterName, err := file.GetCellValue("Submissions", "C3")
+	if err != nil {
+		t.Fatalf("expected second submission row to be readable, got %v", err)
+	}
+	if extraSubmitterName != "" {
+		t.Fatalf("expected south row to be filtered out, got %s", extraSubmitterName)
 	}
 }

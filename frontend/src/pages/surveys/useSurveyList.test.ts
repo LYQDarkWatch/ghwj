@@ -80,4 +80,68 @@ describe("useSurveyList", () => {
     expect(listSpy).toHaveBeenCalledTimes(3);
     expect(model.actionMessage.value).toBe("问卷已提前截止。");
   });
+
+  it("filters cards by tab and keyword", async () => {
+    vi.spyOn(surveysApi, "listSurveys").mockResolvedValue({
+      items: [
+        { id: 1, title: "员工满意度调查", type: "anonymous", status: "draft", shareToken: "a1" },
+        { id: 2, title: "培训反馈问卷", type: "named", status: "published", shareToken: "a2" },
+        { id: 3, title: "培训签到回收", type: "named", status: "closed", shareToken: "a3" }
+      ],
+      page: {
+        current: 1,
+        pageSize: 20,
+        total: 3
+      }
+    });
+
+    const model = useSurveyList();
+    await model.load();
+    await nextTick();
+
+    model.setActiveTab("active");
+    expect(model.cards.value).toHaveLength(1);
+    expect(model.cards.value[0].title).toBe("培训反馈问卷");
+
+    model.setActiveTab("all");
+    model.setKeyword("培训");
+    expect(model.cards.value).toHaveLength(2);
+    expect(model.cards.value.map((item) => item.title)).toEqual(["培训反馈问卷", "培训签到回收"]);
+  });
+
+  it("paginates filtered cards with configurable page size", async () => {
+    vi.spyOn(surveysApi, "listSurveys").mockResolvedValue({
+      items: Array.from({ length: 25 }, (_, index) => ({
+        id: index + 1,
+        title: `问卷 ${index + 1}`,
+        type: index % 2 === 0 ? "anonymous" : "named",
+        status: "draft",
+        shareToken: `token-${index + 1}`
+      })),
+      page: {
+        current: 1,
+        pageSize: 20,
+        total: 25
+      }
+    });
+
+    const model = useSurveyList();
+    await model.load();
+    await nextTick();
+
+    expect(model.cards.value).toHaveLength(20);
+    expect(model.pagination.value).toMatchObject({
+      current: 1,
+      pageSize: 20,
+      total: 25
+    });
+
+    model.setPage(2);
+    expect(model.cards.value).toHaveLength(5);
+    expect(model.cards.value[0].title).toBe("问卷 21");
+
+    model.setPageSize(50);
+    expect(model.cards.value).toHaveLength(25);
+    expect(model.pagination.value.current).toBe(1);
+  });
 });
